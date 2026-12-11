@@ -39,3 +39,9 @@ echo '[{"token":"changeme","regex":"^.+localhost:3000.*$"}]' | base64
 
 > The regex pattern matches with the Origin header on all requests. Make sure your regexes are specific enough as not
 > to match with multiple tokens.
+
+When a request has no Origin header, the origin of the request URL is used instead. Browsers omit the Origin header on
+same-origin GET requests, which happens when the worker is served on a route of the website itself.
+
+The optional env `PATH_PREFIX` (e.g. `/api/storyblok`) is stripped from the request path before forwarding to
+StoryBlok. Set it when the worker is served on a route such as `example.com/api/storyblok/*`.
