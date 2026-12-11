@@ -38,10 +38,10 @@ async function handleApiRequests(
   bindings: Bindings,
 ): Promise<Response> {
   const url = new URL(request.url);
-  const origin = request.headers.get('origin');
-  if (!origin) {
-    return new Response('Origin header is required', { status: 400 });
-  }
+  // Browsers omit the Origin header on same-origin GET requests, e.g. when the
+  // worker is served on a route of the website itself, so fall back to the
+  // origin the request was sent to.
+  const origin = request.headers.get('origin') ?? url.origin;
   const token = getTokenFromOrigin(origin, bindings);
   if (token instanceof Error) {
     return new Response(`${token.message}`, { status: 400 });
@@ -50,13 +50,18 @@ async function handleApiRequests(
   // Set Storyblok token based on Origin.
   url.searchParams.set('token', token);
   // Remove leading and trailing slashes of the pathname for cleanliness.
-  const path = url.pathname.replace(/^\/+|\/+$/g, '');
+  const path = stripPathPrefix(url.pathname, bindings.PATH_PREFIX).replace(
+    /^\/+|\/+$/g,
+    '',
+  );
   const query = url.searchParams.toString();
   const fullPath = `${bindings.STORYBLOK_HOST}/${path}?${query}`;
 
-  // Remove Okta auth token but leave other headers for StoryBlok.
+  // Remove Okta auth token and website cookies (sent when served same-origin)
+  // but leave other headers for StoryBlok.
   const newHeaders = new Headers(request.headers);
   newHeaders.delete('authorization');
+  newHeaders.delete('cookie');
   const options: RequestInit = {
     method: request.method,
     headers: newHeaders,
@@ -84,6 +89,20 @@ async function handleApiRequests(
     console.error(`UPSTREAM ${response.status} ${options.method} ${path}`);
   }
   return response;
+}
+
+/**
+ * Removes the route prefix (e.g. "/api/storyblok") the worker is mounted on.
+ */
+export function stripPathPrefix(pathname: string, prefix?: string): string {
+  const normalized = prefix?.replace(/\/+$/, '');
+  if (!normalized) {
+    return pathname;
+  }
+  if (pathname === normalized || pathname.startsWith(`${normalized}/`)) {
+    return pathname.slice(normalized.length);
+  }
+  return pathname;
 }
 
 /**

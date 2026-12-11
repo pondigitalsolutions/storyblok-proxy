@@ -1,4 +1,4 @@
-import { handleAllRequests } from '@/index';
+import { handleAllRequests, stripPathPrefix } from '@/index';
 import { JwtError, JwtGuard } from '@/guard';
 import { MockInterceptor } from 'undici/types/mock-interceptor';
 
@@ -82,7 +82,7 @@ describe('handleAllRequests', () => {
       expectPath: '/v2/categories?version=draft&token=1234',
     },
     {
-      name: 'Should expect Origin header',
+      name: 'Should reject a request without Origin from a host that is not allowed',
       request: new Request('https://localhost/v2/stories', {
         method: 'GET',
         headers: {
@@ -90,6 +90,16 @@ describe('handleAllRequests', () => {
         },
       }),
       expectStatus: 400,
+    },
+    {
+      name: 'Should use the request origin when the Origin header is missing',
+      request: new Request('https://localhost:3000/v2/stories', {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer testtoken',
+        },
+      }),
+      expectPath: '/v2/stories?token=1234',
     },
     {
       name: 'Should have matching Origin header',
@@ -136,6 +146,39 @@ describe('handleAllRequests', () => {
       JwtGuard.prototype.validateRequest = canActivate;
     },
   );
+
+  it('strips PATH_PREFIX for same-origin requests on a website route', async () => {
+    const canActivate = JwtGuard.prototype.validateRequest;
+    JwtGuard.prototype.validateRequest = () => Promise.resolve(null);
+    const ctx = { waitUntil: jest.fn(), passThroughOnException: jest.fn() };
+
+    const res = await handleAllRequests(
+      new Request(
+        'https://localhost:3000/api/storyblok/v2/cdn/stories?version=draft',
+        { headers: { Authorization: 'Bearer testtoken', Cookie: 'site=1' } },
+      ),
+      { ...bindings, PATH_PREFIX: '/api/storyblok/' } as Bindings,
+      ctx,
+    );
+
+    const inspect =
+      await res.json<MockInterceptor.MockResponseCallbackOptions>();
+    expect(res.status).toBe(200);
+    expect(inspect.path).toEqual('/v2/cdn/stories?version=draft&token=1234');
+    expect(JSON.stringify(inspect.headers).toLowerCase()).not.toContain(
+      'cookie',
+    );
+    JwtGuard.prototype.validateRequest = canActivate;
+  });
+
+  it.each([
+    ['/api/storyblok/v2/cdn/stories', '/api/storyblok', '/v2/cdn/stories'],
+    ['/api/storyblok', '/api/storyblok', ''],
+    ['/api/storyblokx/v2', '/api/storyblok', '/api/storyblokx/v2'],
+    ['/v2/cdn/stories', undefined, '/v2/cdn/stories'],
+  ])('stripPathPrefix(%s, %s) = %s', (pathname, prefix, expected) => {
+    expect(stripPathPrefix(pathname, prefix)).toBe(expected);
+  });
 
   it('reports upstream fetch failures via Sentry as a 500', async () => {
     const canActivate = JwtGuard.prototype.validateRequest;
